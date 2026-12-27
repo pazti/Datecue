@@ -101,6 +101,7 @@ const REACTION_LABELS: Record<string, string> = {
 const MAX_VISIBLE_MESSAGES = 100
 const MAX_VISIBLE_REACTIONS = 30
 const REACTION_LIFETIME_MS = 15_000
+const REACTION_VISIBLE_MS = 4_600
 const WATCH_SAVE_ERROR = "Watch time hasn't synced yet; we'll retry."
 
 function formatVideoTime(seconds: number) {
@@ -188,6 +189,7 @@ export default function WatchRoom({
   } | null>(null)
   const [hostLeft, setHostLeft] = useState(false)
   const [roomEnded, setRoomEnded] = useState(false)
+  const [videoEnded, setVideoEnded] = useState(false)
   const [sending, setSending] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const playerRef = useRef<any>(null)
@@ -350,6 +352,7 @@ export default function WatchRoom({
             const playing = event.data === 1
             isPlayingRef.current = playing
             setIsPlaying(playing)
+            setVideoEnded(event.data === 0)
             setVideoTime(event.target.getCurrentTime?.() ?? 0)
             if (roomHostRef.current === userId) {
               const currentTime = event.target.getCurrentTime?.() ?? 0
@@ -1347,10 +1350,60 @@ export default function WatchRoom({
       .slice(0, 2)
       .toUpperCase() || "G"
   const avatarColor = (uid: string) =>
-    ["bg-coral", "bg-moss", "bg-navy", "bg-[#9b6b43]"][uid.charCodeAt(0) % 4]
+    ["bg-coral", "bg-moss", "bg-[#f2b705]", "bg-[#a560e8]"][uid.charCodeAt(0) % 4]
+  const partnerEntry = Object.entries(presence).find(([uid]) => uid !== userId)
+  const roomStage = roomEnded
+    ? "Recap"
+    : videoEnded
+      ? "Intermission"
+      : onlineCount < 2
+        ? "Arrival"
+        : isPlaying
+          ? "Watching"
+          : queueItems.length > 0
+            ? "Choosing together"
+            : "Your room"
+  const roomStageCopy = roomEnded
+    ? "The date is saved in your history."
+    : videoEnded
+      ? "Stay in the room, choose what comes next together."
+      : onlineCount < 2
+        ? "Your seat is ready. Invite your person to take theirs."
+        : isPlaying
+          ? "Same movie, same second, same room."
+          : queueItems.length > 0
+            ? "A proposal is waiting for a shared yes."
+            : "Chat, suggest a title, or press play when you are both ready."
+  const visibleReactions = latestReactions.filter(
+    (reaction) => Date.now() - reaction.createdAt < REACTION_VISIBLE_MS,
+  )
+  const reactionParticles = visibleReactions.flatMap((reaction) => {
+    const seed = [...reaction.id].reduce(
+      (total, char) => total + char.charCodeAt(0),
+      0,
+    )
+    const fromSelf = reaction.uid === userId
+    return Array.from({ length: 20 }, (_, index) => {
+      const wave = Math.sin(seed * 12.9898 + index * 78.233) * 43758.5453
+      const random = wave - Math.floor(wave)
+      const waveTwo = Math.sin(seed * 3.7 + index * 19.19) * 24634.63
+      const randomTwo = waveTwo - Math.floor(waveTwo)
+      return {
+        key: `${reaction.id}-${index}`,
+        emoji: REACTIONS.includes(reaction.emoji) ? reaction.emoji : "✨",
+        left: fromSelf ? 8 + random * 28 : 64 + random * 28,
+        size: 17 + Math.round(randomTwo * 25),
+        drift: `${(fromSelf ? 12 : -12) + (random - 0.5) * 34}vw`,
+        sway: `${(randomTwo - 0.5) * 7}vw`,
+        spin: `${Math.round((random - 0.5) * 34)}deg`,
+        delay: `${Math.round(randomTwo * 420)}ms`,
+        duration: `${3200 + Math.round(random * 900)}ms`,
+      }
+    })
+  })
 
   return (
-    <div className={`min-h-[100dvh] ${surface}`}>
+    <div className={`room-shell min-h-[100dvh] ${surface}`}>
       <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-2 border-b hairline bg-ivory/90 px-3 py-3 backdrop-blur-xl dark:bg-night/90 sm:px-6">
         <button
           className="button-quiet focus-ring flex items-center gap-2 rounded-full border px-3 py-2 text-sm font-bold"
@@ -1574,15 +1627,34 @@ export default function WatchRoom({
               )}
             </div>
           )}
-          {latestReactions.map((reaction) => (
-            <span
-              key={reaction.id}
-              className="reaction-rise pointer-events-none absolute bottom-24 left-1/2 z-40 text-5xl drop-shadow-lg"
-              aria-hidden="true"
-            >
-              {REACTIONS.includes(reaction.emoji) ? reaction.emoji : "✨"}
-            </span>
-          ))}
+          {reactionParticles.length > 0 && (
+            <div className="reaction-layer" aria-hidden="true">
+              {reactionParticles.map((particle) => (
+                <span
+                  className="reaction-particle"
+                  key={particle.key}
+                  style={{
+                    left: `${particle.left}%`,
+                    fontSize: particle.size,
+                    ["--drift" as string]: particle.drift,
+                    ["--sway" as string]: particle.sway,
+                    ["--spin" as string]: particle.spin,
+                    ["--delay" as string]: particle.delay,
+                    ["--duration" as string]: particle.duration,
+                  }}
+                >
+                  {particle.emoji}
+                </span>
+              ))}
+            </div>
+          )}
+          {videoEnded && !roomEnded && (
+            <div className="absolute inset-x-4 bottom-20 z-30 mx-auto max-w-md rounded-3xl border border-white/15 bg-[#131f24]/92 p-5 text-center text-white shadow-2xl backdrop-blur-md">
+              <p className="text-[11px] font-black uppercase tracking-[.16em] text-coral-light">Intermission</p>
+              <h2 className="mt-1 text-2xl">Stay for one more?</h2>
+              <p className="mt-1 text-sm text-white/70">Chat and seats stay here. Propose the next title in the room panel.</p>
+            </div>
+          )}
           {roomEnded && (
             <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/85 p-6 text-center text-ivory">
               <h2 className="text-2xl">This room has ended</h2>
@@ -1602,7 +1674,14 @@ export default function WatchRoom({
 
         <aside className="flex w-full flex-col border-t hairline lg:w-[380px] lg:border-l lg:border-t-0">
           <div className="border-b hairline px-5 py-4">
-            <h1 className="display-serif text-2xl">The conversation</h1>
+            <div className="room-stage-pill mb-4 flex items-center justify-between gap-3 rounded-2xl px-4 py-3">
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-[.14em] text-coral">{roomStage}</p>
+                <p className="mt-0.5 text-xs text-muted-ink">{roomStageCopy}</p>
+              </div>
+              <span className="shrink-0 rounded-full bg-coral/10 px-3 py-1 text-xs font-black text-coral">{onlineCount}/2 seated</span>
+            </div>
+            <h1 className="display-serif text-2xl">Your room</h1>
             <p
               className="mt-1 truncate text-sm font-semibold"
               title={roomTitle}
@@ -1641,6 +1720,23 @@ export default function WatchRoom({
                   .map((person) => person.displayName || "Guest")
                   .join(" · ")}
               </span>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-2" aria-label="Room seats">
+              <div className="room-seat rounded-2xl px-3 py-3">
+                <p className="text-[10px] font-black uppercase tracking-[.12em] text-muted-ink">Your seat</p>
+                <p className="mt-1 truncate text-sm font-extrabold">{displayName || presence[userId]?.displayName || "You"}</p>
+                <p className="text-xs font-bold text-coral">Here now</p>
+              </div>
+              <div className={`room-seat rounded-2xl px-3 py-3 ${partnerEntry ? "" : "room-seat-empty"}`}>
+                <p className="text-[10px] font-black uppercase tracking-[.12em] text-muted-ink">Partner seat</p>
+                <p className="mt-1 truncate text-sm font-extrabold">{partnerEntry?.[1].displayName || "Waiting"}</p>
+                <p className="text-xs font-bold text-moss">{partnerEntry?.[1].online ? "Here now" : "Invite link ready"}</p>
+              </div>
+            </div>
+            <div className="room-score mt-2 grid grid-cols-3 rounded-2xl px-3 py-2 text-center" aria-label="Room scorebook">
+              <div><p className="text-sm font-black">{messages.length}</p><p className="text-[10px] font-bold text-muted-ink">Messages</p></div>
+              <div><p className="text-sm font-black">{reactions.length}</p><p className="text-[10px] font-bold text-muted-ink">Reactions</p></div>
+              <div><p className="text-sm font-black">{queueItems.length}</p><p className="text-[10px] font-bold text-muted-ink">Proposals</p></div>
             </div>
             <form
               className="mt-4 flex gap-2"
@@ -1702,7 +1798,7 @@ export default function WatchRoom({
           >
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-sm font-bold" id="room-queue-title">
-                Shared queue
+                Propose what is next
               </h2>
               <span className="text-xs text-muted-ink">
                 {queueItems.length}{" "}
@@ -1711,7 +1807,7 @@ export default function WatchRoom({
             </div>
             {queueItems.length === 0 ? (
               <p className="py-3 text-xs text-muted-ink">
-                Add a video for what you should watch next.
+                Suggest a title. Your partner can accept it from this same room.
               </p>
             ) : (
               <ul className="mt-2 max-h-40 space-y-2 overflow-y-auto">
@@ -1728,7 +1824,7 @@ export default function WatchRoom({
                         {item.title}
                       </p>
                       <p className="truncate text-[10px] text-muted-ink">
-                        {index === 0 ? "Up next · " : ""}
+                        {index === 0 ? "Proposal · " : ""}
                         {item.addedBy === userId
                           ? "Added by you"
                           : `Added by ${participantNames[item.addedBy] || "room guest"}`}
@@ -1736,24 +1832,24 @@ export default function WatchRoom({
                     </div>
                     {hostId === userId && (
                       <button
-                        aria-label={`Play ${item.title} now`}
+                        aria-label={`Accept and play ${item.title} now`}
                         className="button-quiet focus-ring shrink-0 rounded-lg border px-2 py-1 text-[10px] font-bold"
                         disabled={Boolean(playingQueueId)}
                         onClick={() => void playQueuedVideo(item)}
                         type="button"
                       >
-                        {playingQueueId === item.id ? "Playing…" : "Play"}
+                        {playingQueueId === item.id ? "Starting…" : "Accept"}
                       </button>
                     )}
                     {(item.addedBy === userId || hostId === userId) && (
                       <button
-                        aria-label={`Remove ${item.title} from the queue`}
+                        aria-label={`Not tonight: remove ${item.title}`}
                         className="button-quiet focus-ring shrink-0 rounded-lg px-2 py-1 text-xs"
                         disabled={Boolean(playingQueueId)}
                         onClick={() => void removeQueuedVideo(item)}
                         type="button"
                       >
-                        Remove
+                        Not tonight
                       </button>
                     )}
                   </li>
